@@ -64,7 +64,7 @@ impl Client {
     }
 
     fn api(&self, url: &str) -> Result<ureq::Response> {
-        match self.agent.get(url).set("Authorization", &self.key).call() {
+        match crate::http::call(self.agent.get(url).set("Authorization", &self.key)) {
             Ok(r) => Ok(r),
             Err(ureq::Error::Status(code, r)) => {
                 let body = r.into_string().unwrap_or_default();
@@ -109,10 +109,7 @@ impl Client {
         );
         let resp: UrlResponse = self.api(&url)?.into_json().context("parsing download URL")?;
         // The temporary URL is pre-signed; it must not get the Authorization header.
-        let r = self
-            .agent
-            .get(&resp.temporary_download_url)
-            .call()
+        let r = crate::http::call(self.agent.get(&resp.temporary_download_url))
             .map_err(|e| anyhow!("downloading {filename}: {e}"))?;
         let mut bytes = Vec::new();
         r.into_reader().take(64 << 20).read_to_end(&mut bytes)?;

@@ -1,6 +1,7 @@
 pub mod basemap;
 pub mod forecast;
 pub mod gauges;
+pub mod http;
 pub mod knmi;
 pub mod mercator;
 pub mod nowcast;

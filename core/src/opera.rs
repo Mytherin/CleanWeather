@@ -183,7 +183,7 @@ impl Opera {
         if let Some(k) = &self.api_key {
             req = req.set("apikey", k);
         }
-        let json: serde_json::Value = req.call().map_err(http_error)?.into_json()?;
+        let json: serde_json::Value = crate::http::call(req).map_err(http_error)?.into_json()?;
         // The response links to the composite file; its bucket is everything before
         // the date folders.
         let mut hrefs = Vec::new();
@@ -205,7 +205,7 @@ impl Opera {
         for h in [now - Duration::hours(1), now] {
             let prefix = format!("{}/OPERA/COMP/OPERA@{}", h.format("%Y/%m/%d"), h.format("%Y%m%dT%H"));
             let url = format!("{bucket}?list-type=2&prefix={prefix}");
-            let xml = self.agent.get(&url).call().map_err(http_error)?.into_string()?;
+            let xml = crate::http::call(self.agent.get(&url)).map_err(http_error)?.into_string()?;
             for k in xml.split("<Key>").skip(1).filter_map(|s| s.split("</Key>").next()) {
                 if k.ends_with(&format!("@{}.tiff", self.product.name())) {
                     newest = newest.max(time_from_key(k));
@@ -299,11 +299,7 @@ impl Opera {
         if len == 0 {
             return Ok(Vec::new()); // "bytes=start-(start-1)" would be invalid
         }
-        let r = self
-            .agent
-            .get(url)
-            .set("Range", &format!("bytes={start}-{}", start + len - 1))
-            .call()
+        let r = crate::http::call(self.agent.get(url).set("Range", &format!("bytes={start}-{}", start + len - 1)))
             .map_err(http_error)?;
         let mut b = Vec::with_capacity(len as usize);
         r.into_reader().take(len).read_to_end(&mut b)?;
