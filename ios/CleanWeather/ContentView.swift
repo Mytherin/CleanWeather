@@ -8,6 +8,10 @@ struct ContentView: View {
     @State private var showSettings = false
     /// "Pick on the Map": the next tap on the map sets the location.
     @State private var pickingOnMap = false
+    /// The time the radar map shows, picked on the rain graph (none: the newest scan), and
+    /// whether the map plays its frames. The graph is the map's timeline.
+    @State private var radarTime: Int64?
+    @State private var playing = false
 
     var body: some View {
         NavigationStack {
@@ -15,7 +19,7 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     header
                     rainSection
-                    RadarMapView(pickingOnMap: $pickingOnMap)
+                    RadarMapView(pickingOnMap: $pickingOnMap, time: $radarTime, playing: $playing)
                     if let week = store.week {
                         WeekView(week: week)
                     } else if let e = store.forecastError {
@@ -78,7 +82,7 @@ struct ContentView: View {
         if let rain = store.rain {
             VStack(alignment: .leading, spacing: 8) {
                 Text(Format.headline(rain.outlook)).font(.title3.weight(.semibold))
-                RainGraph(report: rain)
+                RainGraph(report: rain, time: $radarTime, playing: $playing)
             }
         } else if let e = store.radarError {
             Label(e, systemImage: "exclamationmark.triangle").foregroundStyle(.red)

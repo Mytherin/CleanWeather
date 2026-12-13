@@ -2,10 +2,14 @@ import SwiftUI
 import Charts
 
 /// Rain at the location: the last 30 minutes of radar (pale) and the next two hours of
-/// forecast, on the desktop app's logarithmic axis so drizzle still shows. Touch and
-/// drag to read a time.
+/// forecast, on the desktop app's logarithmic axis so drizzle still shows. It's also the
+/// radar map's timeline: touch and drag to read a time and show it on the map; a line
+/// marks the map's time when it isn't the newest scan.
 struct RainGraph: View {
     let report: RainReport
+    /// The map's time (none: the newest scan), and whether it plays.
+    @Binding var time: Int64?
+    @Binding var playing: Bool
     @State private var selected: Date?
 
     static let rain = Color(red: 0x2f / 255, green: 0x7c / 255, blue: 0xf6 / 255)
@@ -43,6 +47,20 @@ struct RainGraph: View {
         return report.samples.min(by: { abs(Format.date($0.time).timeIntervalSince(selected)) < abs(Format.date($1.time).timeIntervalSince(selected)) })
     }
 
+    /// Show a sample's time on the map; the newest scan is "now", which follows new scans.
+    private func show(_ s: RainSample) {
+        playing = false
+        time = s.time == report.samples.last(where: { $0.observed })?.time ? nil : s.time
+    }
+
+    /// For VoiceOver: step the map's time a sample earlier or later.
+    private func step(_ by: Int) {
+        let samples = report.samples
+        let current = time.flatMap { t in samples.firstIndex(where: { $0.time == t }) } ?? samples.lastIndex(where: { $0.observed }) ?? 0
+        let i = min(max(current + by, 0), samples.count - 1)
+        if samples.indices.contains(i) { show(samples[i]) }
+    }
+
     var body: some View {
         Chart {
             ForEach(points) { p in
@@ -62,6 +80,11 @@ struct RainGraph: View {
                 .annotation(position: .top, spacing: 2) {
                     Text("now").font(.caption2).foregroundStyle(Self.now)
                 }
+            if selected == nil, let t = time {
+                RuleMark(x: .value("Map", Format.date(t)))
+                    .lineStyle(StrokeStyle(lineWidth: 2))
+                    .foregroundStyle(.primary)
+            }
             if let s = nearest {
                 RuleMark(x: .value("Selected", Format.date(s.time)))
                     .foregroundStyle(.secondary)
@@ -93,8 +116,20 @@ struct RainGraph: View {
             }
         }
         .chartXSelection(value: $selected)
+        .onChange(of: selected) { _, _ in
+            if let s = nearest { show(s) }
+        }
         .frame(height: 190)
+        .accessibilityElement()
         .accessibilityLabel("Rain graph")
-        .accessibilityValue(Format.headline(report.outlook))
+        .accessibilityValue(Format.headline(report.outlook) + ". Map: " + (time.map(Format.time) ?? "now"))
+        .accessibilityHint("Swipe up or down to change the map's time")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: step(1)
+            case .decrement: step(-1)
+            @unknown default: break
+            }
+        }
     }
 }

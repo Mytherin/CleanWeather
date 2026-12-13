@@ -108,7 +108,7 @@ For testing, `CLEANWEATHER_MAP_ZOOM=4.5` starts the map zoomed out to Europe, an
 
 - **The place** (tap it to change: **Current Location**, a search of the map's towns, or **Pick on the Map** and tap a spot) and the current temperature and weather.
 - **The headline**, as on the desktop ("Light rain in 20 min (14:35)"), and the **rain graph**: the last 30 minutes of radar and the next 2 hours, on the same logarithmic axis. Touch and drag to read a time's rain rate and how much of the area around you is wet.
-- **The radar map**: Europe's rain under the location's own radar, with rivers, borders and towns. Drag to move, pinch or + and − to zoom, and the location button goes back. ▶ plays the last 30 minutes and the forecast; the slider picks a time and **Now** returns to the newest scan.
+- **The radar map**: Europe's rain under the location's own radar, with rivers, borders and towns. Drag to move, pinch or + and − to zoom, and the location button goes back. The rain graph is the map's timeline: touch (or click) and drag on it to show that time on the map. ▶ plays the last 30 minutes and the forecast, and **Now** returns to the newest scan.
 - **The week ahead**: weather, low and high (with a bar on the week's range), rain amount and chance, and wind as direction and Beaufort force.
 - Where the radar is from and how old it is, with a warning when a source was skipped or a radar is down.
 

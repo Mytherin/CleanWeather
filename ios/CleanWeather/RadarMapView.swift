@@ -2,7 +2,8 @@ import SwiftUI
 
 /// The radar map, drawn like the desktop app's: land and water and the rain are images
 /// from the Rust core (`MapCanvas`); rivers, borders and towns are drawn here. Drag to
-/// move, pinch to zoom, and play the last 30 minutes and the next two hours.
+/// move, pinch to zoom, and play the last 30 minutes and the next two hours. The time
+/// shown is picked on the rain graph, the map's timeline.
 ///
 /// The canvas covers more than the view (`margin` beyond each edge), so a drag only
 /// moves it; when a gesture ends outside it, or at another zoom, a new one is made in
@@ -13,6 +14,10 @@ struct RadarMapView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.displayScale) private var displayScale
     @Binding var pickingOnMap: Bool
+    /// The time shown (none: the newest scan, following new scans), shared with the rain
+    /// graph, and whether the frames play.
+    @Binding var time: Int64?
+    @Binding var playing: Bool
 
     /// The map's centre (none: the location) and zoom (Europe ≈ 4, the Netherlands ≈ 7).
     @State private var centre: LatLon?
@@ -20,10 +25,6 @@ struct RadarMapView: View {
     @State private var drawn: Drawn?
     /// The rain of each frame of `drawn`'s canvas, filled in the background.
     @State private var radar: [UInt32: CGImage] = [:]
-    @State private var frame: UInt32 = 0
-    /// Show the newest scan when new data comes (until the slider is moved).
-    @State private var followLatest = true
-    @State private var playing = false
     @State private var drag: CGSize = .zero
     @State private var pinch: CGFloat = 1
     @State private var pinchShift: CGSize = .zero
@@ -53,12 +54,20 @@ struct RadarMapView: View {
             }
             .aspectRatio(1 / 0.9, contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: 12))
-            timeline
             legend
             if let m = store.rain?.motion {
                 Text("Rain moving \(m.towards) at about \(Int(m.kmh.rounded())) km/h").font(.caption).foregroundStyle(.secondary)
             }
         }
+    }
+
+    /// The frame of `drawn` at `time`: the nearest, or the newest scan.
+    private var frame: UInt32 {
+        guard let d = drawn else { return 0 }
+        guard let t = time, let i = d.frames.indices.min(by: { abs(d.frames[$0].time - t) < abs(d.frames[$1].time - t) }) else {
+            return d.canvas.latestFrame()
+        }
+        return UInt32(i)
     }
 
     private var here: LatLon {
@@ -99,9 +108,8 @@ struct RadarMapView: View {
         .task(id: playing) {
             while playing && !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(350))
-                guard playing, let n = drawn?.frames.count, n > 0 else { break }
-                frame = (frame + 1) % UInt32(n)
-                followLatest = false
+                guard playing, let frames = drawn?.frames, !frames.isEmpty else { break }
+                time = frames[(Int(frame) + 1) % frames.count].time
             }
         }
     }
@@ -237,6 +245,22 @@ struct RadarMapView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing).padding(8)
+            // Play and Now; a time is picked on the rain graph.
+            if !pickingOnMap, let d = drawn, !d.frames.isEmpty {
+                HStack(spacing: 6) {
+                    mapButton(playing ? "pause.fill" : "play.fill", playing ? "Pause" : "Play") { playing.toggle() }
+                    if time != nil || playing {
+                        Button("Now") {
+                            playing = false
+                            time = nil
+                        }
+                        .font(.system(size: 14, weight: .semibold)).padding(.horizontal, 10).frame(height: 32)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                        .accessibilityLabel("Back to the newest scan")
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading).padding(8)
+            }
             if pickingOnMap {
                 HStack {
                     Text("Tap the map to set your location")
@@ -332,15 +356,10 @@ struct RadarMapView: View {
         let (w, h) = (UInt32(size.width * (1 + 2 * Self.margin)), UInt32(size.height * (1 + 2 * Self.margin)))
         let (at, z) = (here, zoom)
         let pin = (store.location.lat, store.location.lon)
-        // A frame chosen on the slider stays at its time when new scans come.
-        let keepTime: Int64? = followLatest ? nil : drawn.flatMap { $0.frames.indices.contains(Int(frame)) ? $0.frames[Int(frame)].time : nil }
-        let (next, shown, images): (Drawn, UInt32, [UInt32: CGImage]) = await Task.detached(priority: .userInitiated) {
+        // A time picked on the graph stays when new scans come (`frame` finds it in the new frames).
+        let (next, images): (Drawn, [UInt32: CGImage]) = await Task.detached(priority: .userInitiated) {
             let canvas = core.mapCanvas(centreLat: at.lat, centreLon: at.lon, zoom: z, width: w, height: h, scale: pixels)
             let frames = canvas.frames()
-            var shown = canvas.latestFrame()
-            if let t = keepTime, let i = frames.indices.min(by: { abs(frames[$0].time - t) < abs(frames[$1].time - t) }) {
-                shown = UInt32(i)
-            }
             let d = Drawn(canvas: canvas, base: canvas.baseImage(dark: dark).cgImage(), lines: canvas.lines(),
                           labels: canvas.labels(pinLat: pin.0, pinLon: pin.1), frames: frames, zoom: z)
             var images: [UInt32: CGImage] = [:]
@@ -349,41 +368,18 @@ struct RadarMapView: View {
                     images[i] = img
                 }
             }
-            return (d, shown, images)
+            return (d, images)
         }.value
         guard gen == generation, !Task.isCancelled else { return }
         drawn = next
         radar = images
-        frame = shown
-        followLatest = shown == next.canvas.latestFrame()
         // A zoom or move made while this was drawing (e.g. before the first map came).
         if next.zoom != zoom || (centre != nil && centre != at) {
             await redrawIfNeeded()
         }
     }
 
-    // MARK: Timeline and legend
-
-    private var timeline: some View {
-        HStack(spacing: 12) {
-            Button { playing.toggle() } label: {
-                Image(systemName: playing ? "pause.fill" : "play.fill").frame(width: 24)
-            }
-            .accessibilityLabel(playing ? "Pause" : "Play")
-            Slider(value: Binding(get: { Double(frame) }, set: { v in
-                frame = UInt32(max(v.rounded(), 0))
-                playing = false
-                followLatest = frame == drawn?.canvas.latestFrame()
-            }), in: 0...Double(max((drawn?.frames.count ?? 1) - 1, 1)), step: 1)
-            .accessibilityLabel("Time")
-            Button("Now") {
-                playing = false
-                frame = drawn?.canvas.latestFrame() ?? 0
-                followLatest = true
-            }
-        }
-        .disabled(drawn?.frames.isEmpty ?? true)
-    }
+    // MARK: Legend
 
     private var legend: some View {
         HStack(spacing: 4) {

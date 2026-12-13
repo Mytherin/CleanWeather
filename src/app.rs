@@ -462,10 +462,12 @@ impl App {
         }
     }
 
-    fn rain_graph(&self, ui: &mut egui::Ui, samples: &[Sample]) {
+    /// The rain at the location, which is also the map's timeline: click or drag on it to
+    /// show that time on the map; a line marks the time shown when it isn't the newest scan.
+    fn rain_graph(&mut self, ui: &mut egui::Ui, samples: &[Sample]) {
         let pal = Palette::new(ui);
         let width = ui.available_width();
-        let (rect, resp) = ui.allocate_exact_size(vec2(width, 190.0), Sense::hover());
+        let (rect, resp) = ui.allocate_exact_size(vec2(width, 190.0), Sense::click_and_drag());
         let painter = ui.painter_at(rect);
         let plot = Rect::from_min_max(rect.min + vec2(4.0, 6.0), rect.max - vec2(4.0, 22.0));
         let (Some(first), Some(last)) = (samples.first(), samples.last()) else { return };
@@ -517,10 +519,25 @@ impl App {
             t += chrono::Duration::minutes(30);
         }
 
+        // The samples are the map's frames (scans, then forecast steps), so a sample's
+        // index is its frame. Click or drag: show that time on the map.
+        let nearest = |x: f32| (0..samples.len()).min_by(|&a, &b| (x_of(samples[a].time) - x).abs().total_cmp(&(x_of(samples[b].time) - x).abs()));
+        if resp.clicked() || resp.dragged() {
+            if let Some(i) = resp.interact_pointer_pos().and_then(|p| nearest(p.x)) {
+                self.frame = i;
+                self.playing = false;
+            }
+        }
+        let latest = samples.iter().rposition(|s| s.observed);
+        if let Some(s) = samples.get(self.frame).filter(|_| Some(self.frame) != latest) {
+            let x = x_of(s.time);
+            painter.line_segment([pos2(x, plot.top()), pos2(x, plot.bottom())], Stroke::new(2.0_f32, pal.text));
+        }
+
         // Hover: the nearest sample.
         if let Some(p) = resp.hover_pos() {
-            let nearest = samples.iter().min_by(|a, b| (x_of(a.time) - p.x).abs().total_cmp(&(x_of(b.time) - p.x).abs()));
-            if let Some(s) = nearest {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            if let Some(s) = nearest(p.x).map(|i| &samples[i]) {
                 let x = x_of(s.time);
                 painter.line_segment([pos2(x, plot.top()), pos2(x, plot.bottom())], Stroke::new(1.0_f32, pal.weak));
                 let text = match s.mm_per_hour {
@@ -534,6 +551,7 @@ impl App {
                     ),
                     None => format!("{}\nno radar data", local(s.time)),
                 };
+                let text = format!("{text}\nClick or drag to show it on the map");
                 resp.on_hover_text_at_pointer(text);
             }
         }
@@ -802,31 +820,18 @@ impl App {
         }
         resp.on_hover_text(if self.picking_on_map { "Click to set your location" } else { "Drag to move · Ctrl+scroll, pinch or double-click to zoom" });
 
-        // Timeline controls.
+        // Play and Now (the rain graph is the timeline: a time is picked there), and the legend.
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            if ui.button(if self.playing { "⏸" } else { "▶" }).clicked() {
+            if ui.button(if self.playing { "⏸" } else { "▶" }).on_hover_text("Play the last 30 minutes and the forecast").clicked() {
                 self.playing = !self.playing;
                 self.last_tick = Instant::now();
             }
-            ui.spacing_mut().slider_width = ui.available_width() - 70.0;
-            let mut f = self.frame;
-            if ui.add(egui::Slider::new(&mut f, 0..=frames.len() - 1).show_value(false)).changed() {
-                self.frame = f;
-                self.playing = false;
-            }
-            if ui.button("Now").clicked() {
+            if ui.add_enabled(self.frame != latest || self.playing, egui::Button::new("Now")).on_hover_text("Back to the newest scan").clicked() {
                 self.frame = latest;
                 self.playing = false;
             }
-        });
-        if self.playing && self.last_tick.elapsed() >= Duration::from_millis(350) {
-            self.last_tick = Instant::now();
-            self.frame = (self.frame + 1) % frames.len();
-        }
-
-        // Legend.
-        ui.horizontal(|ui| {
+            ui.add_space(8.0);
             for (dbz, name) in [(14.0, "light"), (26.0, ""), (33.0, "moderate"), (40.0, ""), (45.0, "heavy"), (52.0, "")] {
                 let (r, _) = ui.allocate_exact_size(vec2(18.0, 10.0), Sense::hover());
                 ui.painter().rect_filled(r, 2.0, radar_color(dbz, pal.dark));
@@ -835,6 +840,10 @@ impl App {
                 }
             }
         });
+        if self.playing && self.last_tick.elapsed() >= Duration::from_millis(350) {
+            self.last_tick = Instant::now();
+            self.frame = (self.frame + 1) % frames.len();
+        }
         if let Some((kmh, dir)) = nc.motion.mean_motion() {
             let compass = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][((dir + 22.5) / 45.0) as usize % 8];
             ui.label(egui::RichText::new(format!("Rain moving {compass} at about {kmh:.0} km/h")).small().weak());
